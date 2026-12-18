@@ -37,8 +37,18 @@ def available_typing_tools() -> list[str]:
     return ["auto"] + [t for t in ("wtype", "kwtype", "dotool", "ydotool", "xdotool") if _has(t)]
 
 
+def _env_for(tool: str) -> dict[str, str] | None:
+    """ydotool talks to ydotoold over a socket; find the per-user one if unset."""
+    if tool != "ydotool" or os.environ.get("YDOTOOL_SOCKET"):
+        return None
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if runtime and os.path.exists(os.path.join(runtime, ".ydotool_socket")):
+        return {**os.environ, "YDOTOOL_SOCKET": os.path.join(runtime, ".ydotool_socket")}
+    return None
+
+
 def _run(args: list[str], input_text: str | None = None) -> None:
-    r = subprocess.run(args, input=input_text, text=True, capture_output=True, timeout=10)
+    r = subprocess.run(args, input=input_text, text=True, capture_output=True, timeout=10, env=_env_for(args[0]))
     if r.returncode != 0:
         raise RuntimeError(f"{args[0]} failed: {r.stderr.strip()}")
 

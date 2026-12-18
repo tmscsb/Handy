@@ -74,9 +74,6 @@ class HistoryManager:
         self,
         audio: np.ndarray,
         text: str,
-        post_processed: str | None = None,
-        prompt: str | None = None,
-        post_process_requested: bool = False,
         language: str | None = None,
     ) -> int:
         ts = int(time.time())
@@ -88,10 +85,9 @@ class HistoryManager:
         with self._lock, self._db:
             cur = self._db.execute(
                 """INSERT INTO transcription_history
-                   (file_name, timestamp, saved, title, transcription_text, post_processed_text,
-                    post_process_prompt, post_process_requested, language)
-                   VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?)""",
-                (file_name, ts, title, text, post_processed, prompt, post_process_requested, language),
+                   (file_name, timestamp, saved, title, transcription_text, language)
+                   VALUES (?, ?, 0, ?, ?, ?)""",
+                (file_name, ts, title, text, language),
             )
             return cur.lastrowid
 

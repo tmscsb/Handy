@@ -10,7 +10,6 @@ import sys
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="handy", description="Offline speech-to-text (Python port of Handy).")
     p.add_argument("--toggle-transcription", action="store_true", help="Toggle recording; starts Handy if needed")
-    p.add_argument("--toggle-post-process", action="store_true", help="Toggle recording with post-processing")
     p.add_argument("--cancel", action="store_true", help="Cancel the current operation on a running instance")
     p.add_argument("--start-hidden", action="store_true", help="Launch without showing the window")
     p.add_argument("--no-tray", action="store_true", help="Launch without the system tray icon")
@@ -20,8 +19,8 @@ def build_parser() -> argparse.ArgumentParser:
     t = sub.add_parser("transcribe", help="Transcribe audio files and print the text (no GUI)")
     t.add_argument("files", nargs="+")
     t.add_argument("--model", help="Model id (default: the selected model)")
-    t.add_argument("--language", help="Language code or 'auto'")
-    t.add_argument("--post-process", action="store_true")
+    t.add_argument("--language", action="append", metavar="CODE",
+                   help="Limit recognition to this language; repeat for several (e.g. --language en --language hu)")
     m = sub.add_parser("models", help="List or download models")
     m.add_argument("action", choices=["list", "download", "delete", "select"])
     m.add_argument("model", nargs="?")
@@ -74,12 +73,12 @@ def _headless(args) -> int:
     if args.model:
         overrides["selected_model"] = args.model
     if args.language:
-        overrides["selected_language"] = args.language
+        overrides["preferred_languages"] = [c for c in args.language if c != "auto"]
     if overrides:
         store.get = (lambda base=dataclasses.replace(s, **overrides): dataclasses.replace(base))  # type: ignore[method-assign]
     coord = Coordinator(store, TranscriptionManager(), HistoryManager())
     for f in args.files:
-        print(coord.transcribe_file(f, post_process=args.post_process))
+        print(coord.transcribe_file(f))
     return 0
 
 

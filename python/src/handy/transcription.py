@@ -130,9 +130,7 @@ class TranscriptionManager:
             raise ModelNotReady("No model selected")
         self.load(settings.selected_model, settings.transcribe_device)
         info = models.get_model(settings.selected_model)
-        language = None if settings.selected_language in ("auto", "") else settings.selected_language
-        if info and info.english_only:
-            language = "en"
+        language = "en" if info and info.english_only else None
         hotwords = ", ".join(settings.custom_words) if settings.custom_words else None
         t0 = time.monotonic()
         try:
@@ -156,6 +154,8 @@ class TranscriptionManager:
     def _run(self, audio, language, settings, info, hotwords):
         with self._lock:
             model = self._model
+            if language is None:
+                language = pick_language(model, audio, settings.preferred_languages, settings.vad_enabled)
             segments, tinfo = model.transcribe(
                 audio,
                 language=language,
@@ -169,6 +169,29 @@ class TranscriptionManager:
             raw = "".join(s.text for s in segments).strip()
             self._last_used = time.monotonic()
         return raw, tinfo
+
+
+def pick_language(model, audio, preferred: list[str], vad: bool) -> str | None:
+    """Restrict Whisper's language guess to the user's preferred languages.
+
+    None (no preference) lets Whisper detect any language itself.
+    """
+    preferred = [c for c in preferred if c]
+    if not preferred:
+        return None
+    if len(preferred) == 1:
+        return preferred[0]
+    try:
+        _, _, probs = model.detect_language(audio, vad_filter=vad)
+    except Exception as e:
+        if any(k in str(e).lower() for k in ("cuda", "cublas", "cudnn")):
+            raise  # let transcribe() fall back to the CPU and retry
+        log.warning("Language detection failed; using %s", preferred[0], exc_info=True)
+        return preferred[0]
+    scores = dict(probs)
+    best = max(preferred, key=lambda c: scores.get(c, 0.0))
+    log.info("Language: %s (%s)", best, ", ".join(f"{c} {scores.get(c, 0.0):.2f}" for c in preferred))
+    return best
 
 
 def postprocess_text(raw: str, language: str | None, settings: AppSettings, custom_words_prompted: bool) -> str:

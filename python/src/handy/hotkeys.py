@@ -24,7 +24,18 @@ _ALIASES = {
     "control": "ctrl", "ctl": "ctrl", "option": "alt", "opt": "alt", "altgr": "alt",
     "command": "cmd", "super": "cmd", "meta": "cmd", "win": "cmd", "escape": "esc",
     "return": "enter", "del": "delete", "spacebar": "space",
+    "capslock": "caps_lock", "caps": "caps_lock", "scrolllock": "scroll_lock", "numlock": "num_lock",
+    "sysrq": "print", "print_screen": "print",
 }
+
+# Raw codes pynput sometimes hands back instead of a named Key (seen under
+# XWayland for Caps Lock): X11 keysyms, Windows VKs, macOS keycodes.
+_X_KEYSYMS = {0xFFE5: "caps_lock", 0xFF1B: "esc", 0xFF0D: "enter", 0xFF09: "tab", 0xFF13: "pause",
+              0xFF61: "print", 0xFF14: "scroll_lock", 0xFF7F: "num_lock", 0xFF67: "menu",
+              **{0xFFBE + i: f"f{i + 1}" for i in range(24)}}
+_WIN_VK = {0x14: "caps_lock", 0x13: "pause", 0x91: "scroll_lock", 0x2C: "print", 0x5D: "menu",
+           **{0x70 + i: f"f{i + 1}" for i in range(24)}}
+_MAC_SPECIAL = {57: "caps_lock", 105: "f13", 107: "f14", 113: "f15", 106: "f16", 64: "f17", 79: "f18"}
 MODIFIERS = ("ctrl", "alt", "shift", "cmd")
 
 # macOS virtual keycodes for letters/digits: with Option held, pynput reports
@@ -37,9 +48,15 @@ _MAC_VK = {
 }
 
 
+def _alias(part: str) -> str:
+    if part.startswith("vk") and part[2:].isdigit():  # stored by older builds
+        return _vk_name(int(part[2:])) or part
+    return _ALIASES.get(part, part)
+
+
 def normalize_combo(combo: str) -> frozenset[str]:
     parts = [p.strip().lower() for p in combo.replace(" ", "").split("+") if p.strip()]
-    return frozenset(_ALIASES.get(p, p) for p in parts)
+    return frozenset(_alias(p) for p in parts)
 
 
 def format_combo(keys) -> str:
@@ -50,7 +67,11 @@ def format_combo(keys) -> str:
 
 def _vk_name(vk: int) -> str | None:
     if sys.platform == "darwin":
-        return _MAC_VK.get(vk)
+        return _MAC_VK.get(vk) or _MAC_SPECIAL.get(vk)
+    if sys.platform.startswith("win") and vk in _WIN_VK:
+        return _WIN_VK[vk]
+    if vk in _X_KEYSYMS:
+        return _X_KEYSYMS[vk]
     # Windows and X11 share ASCII-compatible codes for A–Z / 0–9.
     if 0x41 <= vk <= 0x5A or 0x30 <= vk <= 0x39:
         return chr(vk).lower()

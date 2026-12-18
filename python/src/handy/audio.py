@@ -139,17 +139,21 @@ def _resource(name: str) -> Path:
     return Path(str(resources.files("handy") / "resources" / name))
 
 
-def play_feedback(kind: str, theme: str = "marimba", volume: float = 1.0, device: str | None = None) -> None:
-    """kind: 'start' | 'stop'. Non-blocking."""
+def play_feedback(kind: str, theme: str = "marimba", volume: float = 1.0, device: str | None = None,
+                  wait: bool = False) -> None:
+    """kind: 'start' | 'stop'. With wait=True, returns once the sound has finished."""
 
     def run():
         try:
             data, rate = sf.read(_resource(f"{theme}_{kind}.wav"), dtype="float32")
-            sd.play(data * float(volume), rate, device=_device_index(device, "output"))
+            sd.play(data * float(volume), rate, device=_device_index(device, "output"), blocking=wait)
         except Exception:
             log.exception("Could not play feedback sound")
 
-    threading.Thread(target=run, daemon=True).start()
+    if wait:
+        run()
+    else:
+        threading.Thread(target=run, daemon=True).start()
 
 
 def save_wav(path: Path, audio: np.ndarray, rate: int = WHISPER_SAMPLE_RATE) -> None:

@@ -1,4 +1,4 @@
-"""Record → transcribe → post-process → paste pipeline.
+"""Record → transcribe → paste pipeline.
 
 Port of actions.rs + transcription_coordinator.rs. UI-agnostic: the app
 subscribes through the `Events` callbacks (called from worker threads).
@@ -17,14 +17,12 @@ from typing import Callable
 
 from . import audio, paste
 from .history import HistoryManager
-from .llm import process_transcription_output
 from .settings import SettingsStore
 from .transcription import ModelNotReady, TranscriptionManager
 
 log = logging.getLogger(__name__)
 
-IDLE, RECORDING, TRANSCRIBING, POST_PROCESSING = "idle", "recording", "transcribing", "post_processing"
-POST_PROCESS_BINDING = "transcribe_with_post_process"
+IDLE, RECORDING, TRANSCRIBING = "idle", "recording", "transcribing"
 
 
 @dataclass
@@ -69,7 +67,6 @@ def _set_output_mute(mute: bool) -> bool | None:
 @dataclass
 class _Session:
     binding_id: str
-    post_process: bool
     started: float = field(default_factory=time.monotonic)
     locked: bool = False  # hold-or-toggle: a short tap locks recording on
     prev_mute: bool | None = None
@@ -139,11 +136,14 @@ class Coordinator:
         with self._lock:
             if self._state != IDLE:
                 return
-            self._session = _Session(binding_id, binding_id == POST_PROCESS_BINDING)
+            self._session = _Session(binding_id)
             self._state = RECORDING
         if s.audio_feedback:
-            audio.play_feedback("start", s.sound_theme, s.audio_feedback_volume, s.selected_output_device)
-            time.sleep(0.12)  # keep the chime out of the recording
+            # Let the chime finish before opening the mic: Bluetooth headsets switch to their
+            # call profile when a mic opens, which cuts off a sound that is still playing.
+            # It also keeps the chime out of the recording.
+            audio.play_feedback("start", s.sound_theme, s.audio_feedback_volume, s.selected_output_device,
+                                wait=True)
         try:
             self.recorder.start(s.selected_microphone)
         except Exception as e:
@@ -207,33 +207,18 @@ class Coordinator:
             if gen != self._generation:
                 return
             text = result.text
-            processed = None
             if text:
-                post = sess.post_process
-                if post:
-                    self._set_state(POST_PROCESSING)
-                processed = process_transcription_output(s, text, post)
-                if gen != self._generation:
-                    return
-                if processed.post_process_failed:
-                    self.events.notice("warning", "Post-processing failed; pasted the original transcript")
-                final = processed.final_text
                 time.sleep(0.05)
                 try:
-                    paste.paste(final, s)
+                    paste.paste(text, s)
                 except Exception as e:
                     log.exception("Paste failed")
                     self.events.notice("error", f"Could not paste: {e}")
-                self.events.result(final)
+                self.events.result(text)
             else:
                 self.events.notice("warning", "No speech detected")
             if samples.size:
-                self.history.add(
-                    samples, text,
-                    processed.post_processed_text if processed else None,
-                    processed.post_process_prompt if processed else None,
-                    sess.post_process, result.language,
-                )
+                self.history.add(samples, text, language=result.language)
                 self.history.cleanup(s.recording_retention_period, s.history_limit)
                 self.events.history_changed()
         except ModelNotReady as e:
@@ -252,9 +237,8 @@ class Coordinator:
             if done:
                 self._set_state(IDLE)
 
-    def transcribe_file(self, path: str, post_process: bool = False) -> str:
+    def transcribe_file(self, path: str) -> str:
         """Transcribe an audio file (no paste). Used by the CLI and the UI's file drop."""
         s = self.store.get()
         samples = audio.load_audio_file(path)
-        text = self.transcriber.transcribe(samples, s).text
-        return process_transcription_output(s, text, post_process).final_text if text else ""
+        return self.transcriber.transcribe(samples, s).text

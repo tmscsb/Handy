@@ -201,23 +201,3 @@ _MULTI_SPACE = re.compile(r"\s{2,}")
 
 def normalize_transcription_output(text: str) -> str:
     return _MULTI_SPACE.sub(" ", collapse_stutters(text)).strip()
-
-
-# ---------------------------------------------------------------- LLM output helpers
-
-
-def strip_invisible_chars(s: str) -> str:
-    return re.sub("[​‌‍﻿]", "", s)
-
-
-def strip_think_block(s: str) -> str:
-    t = s.lstrip()
-    if t.startswith("<think>"):
-        end = t.find("</think>")
-        if end != -1:
-            return t[end + len("</think>") :].lstrip()
-    return s
-
-
-def build_system_prompt(template: str) -> str:
-    return template.replace("${output}", "").strip()

@@ -6,7 +6,6 @@ import dataclasses
 import sys
 import logging
 import threading
-import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
@@ -14,31 +13,21 @@ from PySide6.QtCore import QObject, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
-    QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
-    QPushButton, QScrollArea, QSlider, QSpinBox, QSplitter, QStackedWidget, QVBoxLayout, QWidget,
+    QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QProgressBar,
+    QPushButton, QScrollArea, QSlider, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from .. import __version__, audio, llm, models, paste
+from .. import __version__, audio, models, paste
+from ..languages import WHISPER_LANGUAGES, language_name
 from ..settings import (
     AUTO_SUBMIT_KEYS, CLIPBOARD_HANDLING, MODEL_UNLOAD_TIMEOUTS, OVERLAY_POSITIONS, PASTE_METHODS,
-    RECORDING_RETENTION, SHORTCUT_ACTIVATIONS, SOUND_THEMES, LLMPrompt,
+    RECORDING_RETENTION, SHORTCUT_ACTIVATIONS, SOUND_THEMES,
 )
 
 if TYPE_CHECKING:
     from .app import HandyApp
 
 log = logging.getLogger(__name__)
-
-LANGUAGES = [
-    ("auto", "Auto detect"), ("en", "English"), ("zh", "Chinese"), ("de", "German"), ("es", "Spanish"),
-    ("ru", "Russian"), ("ko", "Korean"), ("fr", "French"), ("ja", "Japanese"), ("pt", "Portuguese"),
-    ("tr", "Turkish"), ("pl", "Polish"), ("ca", "Catalan"), ("nl", "Dutch"), ("ar", "Arabic"),
-    ("sv", "Swedish"), ("it", "Italian"), ("id", "Indonesian"), ("hi", "Hindi"), ("fi", "Finnish"),
-    ("vi", "Vietnamese"), ("he", "Hebrew"), ("uk", "Ukrainian"), ("el", "Greek"), ("ms", "Malay"),
-    ("cs", "Czech"), ("ro", "Romanian"), ("da", "Danish"), ("hu", "Hungarian"), ("ta", "Tamil"),
-    ("no", "Norwegian"), ("th", "Thai"), ("ur", "Urdu"), ("hr", "Croatian"), ("bg", "Bulgarian"),
-    ("lt", "Lithuanian"), ("la", "Latin"), ("fa", "Persian"), ("sk", "Slovak"), ("sl", "Slovenian"),
-]
 
 LABELS = {
     "hold_or_toggle": "Hold or toggle", "toggle": "Toggle", "push_to_talk": "Push to talk",
@@ -55,6 +44,8 @@ LABELS = {
 
 def _combo(values, current, labels=LABELS) -> QComboBox:
     cb = QComboBox()
+    cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+    cb.setMinimumContentsLength(14)
     for v in values:
         label = v[1] if isinstance(v, tuple) else labels.get(v, v)
         cb.addItem(label, v[0] if isinstance(v, tuple) else v)
@@ -69,8 +60,12 @@ def _page(*widgets) -> QScrollArea:
     for w in widgets:
         lay.addWidget(w)
     lay.addStretch(1)
+    # Labels wrap instead of widening the page; only scroll vertically.
+    for lbl in inner.findChildren(QLabel):
+        lbl.setWordWrap(True)
     sa = QScrollArea()
     sa.setWidgetResizable(True)
+    sa.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
     sa.setWidget(inner)
     sa.setFrameShape(QScrollArea.NoFrame)
     return sa
@@ -79,7 +74,6 @@ def _page(*widgets) -> QScrollArea:
 class _Sig(QObject):
     progress = Signal(str, int, int)
     finished = Signal(str, str)  # model_id, error ("" on success)
-    models_fetched = Signal(list, str)
     captured = Signal(str, str)
 
 
@@ -97,7 +91,7 @@ class SettingsWindow(QMainWindow):
         self.nav.setFixedWidth(160)
         self.stack = QStackedWidget()
         for name, builder in [
-            ("General", self._general), ("Models", self._models), ("Post Processing", self._post),
+            ("General", self._general), ("Models", self._models),
             ("Advanced", self._advanced), ("History", self._history), ("About", self._about),
         ]:
             self.nav.addItem(name)
@@ -105,15 +99,16 @@ class SettingsWindow(QMainWindow):
         self.nav.currentRowChanged.connect(self.stack.setCurrentIndex)
         self.nav.setCurrentRow(0 if self.store.get().selected_model else 1)
 
-        split = QSplitter()
-        split.addWidget(self.nav)
-        split.addWidget(self.stack)
-        split.setStretchFactor(1, 1)
-        self.setCentralWidget(split)
+        central = QWidget()
+        row = QHBoxLayout(central)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        row.addWidget(self.nav)
+        row.addWidget(self.stack, 1)
+        self.setCentralWidget(central)
 
         self.sig.progress.connect(self._on_progress)
         self.sig.finished.connect(self._on_download_finished)
-        self.sig.models_fetched.connect(self._on_models_fetched)
         self.sig.captured.connect(self._on_captured)
 
     def closeEvent(self, e) -> None:
@@ -149,9 +144,11 @@ class SettingsWindow(QMainWindow):
         act = _combo(SHORTCUT_ACTIVATIONS, s.shortcut_activation)
         act.currentIndexChanged.connect(lambda: self._set(shortcut_activation=act.currentData()))
         form.addRow("Activation", act)
-        if paste.is_wayland():
-            form.addRow(QLabel("<i>Wayland: global keys may not be visible to Handy. Bind "
-                               "<code>handy --toggle-transcription</code> in your compositor.</i>"))
+        if paste.is_wayland() and self.app.hotkeys.backend != "evdev":
+            form.addRow(QLabel(
+                "<i>Wayland: these shortcuts need access to your keyboard. Run "
+                "<code>sudo usermod -aG input $USER</code> and log in again, or bind "
+                "<code>handy --toggle-transcription</code> to a key in your desktop's shortcut settings.</i>"))
 
         abox = QGroupBox("Sound")
         aform = QFormLayout(abox)
@@ -160,9 +157,6 @@ class SettingsWindow(QMainWindow):
         mic.currentIndexChanged.connect(
             lambda: self._set(selected_microphone=None if mic.currentData() == "default" else mic.currentData()))
         aform.addRow("Microphone", mic)
-        lang = _combo(LANGUAGES, s.selected_language)
-        lang.currentIndexChanged.connect(lambda: self._set(selected_language=lang.currentData()))
-        aform.addRow("Language", lang)
         fb = QCheckBox("Play a sound when recording starts and stops")
         fb.setChecked(s.audio_feedback)
         fb.toggled.connect(lambda v: self._set(audio_feedback=v))
@@ -180,7 +174,55 @@ class SettingsWindow(QMainWindow):
         out.currentIndexChanged.connect(
             lambda: self._set(selected_output_device=None if out.currentData() == "default" else out.currentData()))
         aform.addRow("Output device", out)
-        return _page(box, abox)
+        return _page(box, self._languages_box(s), abox)
+
+    def _languages_box(self, s) -> QGroupBox:
+        box = QGroupBox("Languages")
+        lay = QVBoxLayout(box)
+        lay.addWidget(QLabel("Tick the languages you speak. Handy only recognizes those: with one ticked it "
+                             "always uses it, with several it picks the closest match, with none it detects "
+                             "any language."))
+        self._lang_summary = QLabel()
+        lay.addWidget(self._lang_summary)
+        search = QLineEdit()
+        search.setPlaceholderText("Filter languages…")
+        lay.addWidget(search)
+        self._lang_list = QListWidget()
+        self._lang_list.setMinimumHeight(180)
+        chosen = set(s.preferred_languages)
+        # Ticked languages first, then the rest alphabetically.
+        for code, name in sorted(WHISPER_LANGUAGES.items(), key=lambda kv: (kv[0] not in chosen, kv[1])):
+            item = QListWidgetItem(name)
+            item.setData(Qt.UserRole, code)
+            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+            item.setCheckState(Qt.Checked if code in chosen else Qt.Unchecked)
+            self._lang_list.addItem(item)
+        self._lang_list.itemChanged.connect(self._save_languages)
+        search.textChanged.connect(lambda t: [
+            self._lang_list.item(i).setHidden(t.lower() not in self._lang_list.item(i).text().lower())
+            for i in range(self._lang_list.count())])
+        lay.addWidget(self._lang_list)
+        self._update_lang_summary(s.preferred_languages)
+        return box
+
+    def _save_languages(self, *_):
+        codes = [self._lang_list.item(i).data(Qt.UserRole) for i in range(self._lang_list.count())
+                 if self._lang_list.item(i).checkState() == Qt.Checked]
+        self._set(preferred_languages=codes)
+        self._update_lang_summary(codes)
+
+    def _update_lang_summary(self, codes: list[str]) -> None:
+        names = ", ".join(language_name(c) for c in codes)
+        if not codes:
+            text = "Now: any language (automatic detection)"
+        elif len(codes) == 1:
+            text = f"Now: always {names}"
+        else:
+            text = f"Now: detects among {names}"
+        model = models.get_model(self.store.get().selected_model)
+        if model and model.english_only and codes != ["en"]:
+            text += " — note: the selected model only understands English"
+        self._lang_summary.setText(f"<b>{text}</b>")
 
     def _capture_shortcut(self, bid: str) -> None:
         btn = self._shortcut_buttons[bid]
@@ -285,160 +327,6 @@ class SettingsWindow(QMainWindow):
         if self.store.get().selected_model == mid:
             self._set(selected_model="")
         self._refresh_models()
-
-    # ------------------------------------------------------------------ Post processing
-    def _post(self) -> QWidget:
-        s = self.store.get()
-        enable = QCheckBox("Enable post-processing (adds the “Transcribe with Post-Processing” shortcut)")
-        enable.setChecked(s.post_process_enabled)
-        enable.toggled.connect(lambda v: self._set(post_process_enabled=v))
-
-        g = QGroupBox("Provider")
-        form = QFormLayout(g)
-        self._provider = _combo([(p.id, p.label) for p in s.post_process_providers], s.post_process_provider_id)
-        self._base_url = QLineEdit()
-        self._api_key = QLineEdit()
-        self._api_key.setEchoMode(QLineEdit.Password)
-        self._llm_model = QComboBox()
-        self._llm_model.setEditable(True)
-        refresh = QPushButton("Fetch models")
-        mrow = QHBoxLayout()
-        mrow.addWidget(self._llm_model, 1)
-        mrow.addWidget(refresh)
-        mw = QWidget()
-        mw.setLayout(mrow)
-        form.addRow("Provider", self._provider)
-        form.addRow("Base URL", self._base_url)
-        form.addRow("API key", self._api_key)
-        form.addRow("Model", mw)
-        self._provider.currentIndexChanged.connect(self._load_provider)
-        self._base_url.editingFinished.connect(self._save_base_url)
-        self._api_key.editingFinished.connect(self._save_api_key)
-        self._llm_model.currentTextChanged.connect(self._save_llm_model)
-        refresh.clicked.connect(self._fetch_models)
-
-        pg = QGroupBox("Prompt")
-        play = QVBoxLayout(pg)
-        prow = QHBoxLayout()
-        self._prompt_sel = QComboBox()
-        add = QPushButton("New")
-        rm = QPushButton("Delete")
-        prow.addWidget(self._prompt_sel, 1)
-        prow.addWidget(add)
-        prow.addWidget(rm)
-        self._prompt_name = QLineEdit()
-        self._prompt_text = QPlainTextEdit()
-        self._prompt_text.setMinimumHeight(220)
-        save = QPushButton("Save prompt")
-        play.addLayout(prow)
-        play.addWidget(QLabel("Name"))
-        play.addWidget(self._prompt_name)
-        play.addWidget(QLabel("Prompt (${output} is replaced by the transcript)"))
-        play.addWidget(self._prompt_text)
-        play.addWidget(save)
-        self._prompt_sel.currentIndexChanged.connect(self._load_prompt)
-        add.clicked.connect(self._new_prompt)
-        rm.clicked.connect(self._delete_prompt)
-        save.clicked.connect(self._save_prompt)
-
-        self._loading_provider = False
-        self._load_provider()
-        self._reload_prompts()
-        return _page(enable, g, pg)
-
-    def _current_provider(self):
-        pid = self._provider.currentData()
-        return next(p for p in self.store.get().post_process_providers if p.id == pid)
-
-    def _load_provider(self) -> None:
-        self._loading_provider = True
-        s = self.store.get()
-        p = self._current_provider()
-        if s.post_process_provider_id != p.id:
-            self._set(post_process_provider_id=p.id)
-        self._base_url.setText(p.base_url)
-        self._base_url.setEnabled(p.allow_base_url_edit)
-        self._api_key.setText(s.post_process_api_keys.get(p.id, ""))
-        self._llm_model.clear()
-        self._llm_model.setEditText(s.post_process_models.get(p.id, ""))
-        self._loading_provider = False
-
-    def _save_base_url(self) -> None:
-        p = self._current_provider()
-        provs = [dataclasses.replace(x, base_url=self._base_url.text().strip()) if x.id == p.id else x
-                 for x in self.store.get().post_process_providers]
-        self._set(post_process_providers=provs)
-
-    def _save_api_key(self) -> None:
-        keys = dict(self.store.get().post_process_api_keys)
-        keys[self._current_provider().id] = self._api_key.text().strip()
-        self._set(post_process_api_keys=keys)
-
-    def _save_llm_model(self, text: str) -> None:
-        if self._loading_provider:
-            return
-        ms = dict(self.store.get().post_process_models)
-        ms[self._current_provider().id] = text.strip()
-        self._set(post_process_models=ms)
-
-    def _fetch_models(self) -> None:
-        p = self._current_provider()
-        key = self.store.get().post_process_api_keys.get(p.id, "")
-
-        def run():
-            try:
-                self.sig.models_fetched.emit(sorted(llm.fetch_models(p, key)), "")
-            except Exception as e:
-                self.sig.models_fetched.emit([], str(e))
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _on_models_fetched(self, ids: list, err: str) -> None:
-        if err:
-            QMessageBox.warning(self, "Could not fetch models", err)
-            return
-        current = self._llm_model.currentText()
-        self._loading_provider = True
-        self._llm_model.clear()
-        self._llm_model.addItems(ids)
-        self._llm_model.setEditText(current)
-        self._loading_provider = False
-
-    def _reload_prompts(self, select: str | None = None) -> None:
-        s = self.store.get()
-        self._prompt_sel.blockSignals(True)
-        self._prompt_sel.clear()
-        for p in s.post_process_prompts:
-            self._prompt_sel.addItem(p.name, p.id)
-        self._prompt_sel.setCurrentIndex(max(0, self._prompt_sel.findData(select or s.post_process_selected_prompt_id)))
-        self._prompt_sel.blockSignals(False)
-        self._load_prompt()
-
-    def _load_prompt(self) -> None:
-        pid = self._prompt_sel.currentData()
-        p = next((x for x in self.store.get().post_process_prompts if x.id == pid), None)
-        self._prompt_name.setText(p.name if p else "")
-        self._prompt_text.setPlainText(p.prompt if p else "")
-        if pid and pid != self.store.get().post_process_selected_prompt_id:
-            self._set(post_process_selected_prompt_id=pid)
-
-    def _new_prompt(self) -> None:
-        p = LLMPrompt(f"prompt_{uuid.uuid4().hex[:8]}", "New prompt", "${output}")
-        self._set(post_process_prompts=self.store.get().post_process_prompts + [p], post_process_selected_prompt_id=p.id)
-        self._reload_prompts(p.id)
-
-    def _delete_prompt(self) -> None:
-        pid = self._prompt_sel.currentData()
-        rest = [p for p in self.store.get().post_process_prompts if p.id != pid]
-        self._set(post_process_prompts=rest, post_process_selected_prompt_id=rest[0].id if rest else None)
-        self._reload_prompts()
-
-    def _save_prompt(self) -> None:
-        pid = self._prompt_sel.currentData()
-        prompts = [LLMPrompt(p.id, self._prompt_name.text().strip() or p.name, self._prompt_text.toPlainText())
-                   if p.id == pid else p for p in self.store.get().post_process_prompts]
-        self._set(post_process_prompts=prompts)
-        self._reload_prompts(pid)
 
     # ------------------------------------------------------------------ Advanced
     def _advanced(self) -> QWidget:

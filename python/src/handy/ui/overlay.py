@@ -66,7 +66,7 @@ class RecordingOverlay(QWidget):
             self._hide_timer.start(3500)
 
     def mousePressEvent(self, e) -> None:  # the ✕ on the right cancels
-        if e.position().x() > W - 34 and self._state in ("recording", "transcribing", "post_processing"):
+        if e.position().x() > W - 34 and self._state in ("recording", "transcribing"):
             self.cancel_clicked.emit()
 
     def paintEvent(self, _e) -> None:
@@ -90,11 +90,11 @@ class RecordingOverlay(QWidget):
             f = QFont()
             f.setPixelSize(12)
             p.setFont(f)
-            label = self._message or {"transcribing": "Transcribing…", "post_processing": "Processing…"}.get(
+            label = self._message or {"transcribing": "Transcribing…"}.get(
                 self._state, self._state.title())
             p.drawText(QRectF(18, 0, W - 56, H), Qt.AlignVCenter | Qt.AlignLeft,
                        p.fontMetrics().elidedText(label, Qt.ElideRight, W - 56))
-        if self._state in ("recording", "transcribing", "post_processing"):
+        if self._state in ("recording", "transcribing"):
             p.setPen(QColor(255, 255, 255, 170))
             f = QFont()
             f.setPixelSize(14)

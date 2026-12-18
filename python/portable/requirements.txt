@@ -1,0 +1,14 @@
+# Handy's libraries for the portable setup. Must match [project].dependencies in
+# ../pyproject.toml (tests/test_portable.py checks).
+faster-whisper>=1.1
+sounddevice>=0.5
+soundfile>=0.12
+numpy>=1.26
+pynput>=1.7.7
+jellyfish>=1.0
+platformdirs>=4
+PySide6-Essentials>=6.7
+evdev>=1.7; sys_platform == 'linux'
+pycaw>=20240210; sys_platform == 'win32'
+pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'
+pyobjc-framework-ApplicationServices>=10; sys_platform == 'darwin'

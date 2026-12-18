@@ -28,7 +28,7 @@ from .overlay import RecordingOverlay
 log = logging.getLogger(__name__)
 
 SERVER_NAME = "handy-py-single-instance"
-COMMANDS = {"--toggle-transcription", "--toggle-post-process", "--cancel", "--show"}
+COMMANDS = {"--toggle-transcription", "--cancel", "--show"}
 
 
 def send_to_running_instance(command: str) -> bool:
@@ -173,14 +173,11 @@ class HandyApp:
 
     def _apply_bindings(self, s: AppSettings) -> None:
         combos = {bid: b.current_binding for bid, b in s.bindings.items()}
-        if not s.post_process_enabled:
-            combos.pop("transcribe_with_post_process", None)
         self.hotkeys.set_bindings(combos)
 
     def _icon(self, state: str) -> QIcon:
         dark = QGuiApplication.palette().color(QPalette.Window).lightness() < 128
-        base = {"recording": "tray_recording", "transcribing": "tray_transcribing",
-                "post_processing": "tray_transcribing"}.get(state, "tray_idle")
+        base = {"recording": "tray_recording", "transcribing": "tray_transcribing"}.get(state, "tray_idle")
         return QIcon(str(audio._resource(f"{base}{'_dark' if dark else ''}.png")))
 
     def _build_tray(self) -> None:
@@ -210,8 +207,7 @@ class HandyApp:
         self.overlay.show_state(state)
         if self.tray:
             self.tray.setIcon(self._icon(state))
-            self._status_action.setText({"recording": "Recording…", "transcribing": "Transcribing…",
-                                         "post_processing": "Post-processing…"}.get(state, "Ready"))
+            self._status_action.setText({"recording": "Recording…", "transcribing": "Transcribing…"}.get(state, "Ready"))
             self._cancel_action.setEnabled(state != "idle")
 
     def _on_notice(self, level: str, msg: str) -> None:
@@ -247,8 +243,6 @@ class HandyApp:
         log.info("Remote command %s", cmd)
         if cmd == "--toggle-transcription":
             self.coordinator.toggle("transcribe")
-        elif cmd == "--toggle-post-process":
-            self.coordinator.toggle("transcribe_with_post_process")
         elif cmd == "--cancel":
             self.coordinator.cancel()
         else:
@@ -298,15 +292,13 @@ def run_gui(args) -> int:
         return 0  # nothing to cancel
 
     app = HandyApp(qapp, no_tray=args.no_tray, start_hidden=args.start_hidden)
-    if command in ("--toggle-transcription", "--toggle-post-process"):
+    if command == "--toggle-transcription":
         QTimer.singleShot(300, lambda: app.handle_command(command))
 
     # Let Ctrl+C and SIGUSR2 (Handy's toggle signal) reach Python.
     signal.signal(signal.SIGINT, lambda *_: app.quit())
     if hasattr(signal, "SIGUSR2"):
         signal.signal(signal.SIGUSR2, lambda *_: app.coordinator.toggle("transcribe"))
-    if hasattr(signal, "SIGUSR1"):
-        signal.signal(signal.SIGUSR1, lambda *_: app.coordinator.toggle("transcribe_with_post_process"))
     pump = QTimer(interval=200, timeout=lambda: None)
     pump.start()
     return qapp.exec()

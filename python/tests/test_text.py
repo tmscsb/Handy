@@ -2,7 +2,6 @@
 
 from handy.text import (
     apply_custom_words, collapse_stutters, normalize_transcription_output, remove_filler_words,
-    strip_think_block, build_system_prompt,
 )
 
 
@@ -54,7 +53,25 @@ def test_normalize():
     assert normalize_transcription_output("  a   b  ") == "a b"
 
 
-def test_llm_helpers():
-    assert strip_think_block("<think>hmm</think>  Hello") == "Hello"
-    assert strip_think_block("Hello") == "Hello"
-    assert build_system_prompt("Fix: ${output}") == "Fix:"
+def test_pick_language():
+    from handy.transcription import pick_language
+
+    class FakeModel:
+        def detect_language(self, audio, vad_filter=False):
+            return "en", 0.9, [("en", 0.9), ("de", 0.06), ("hu", 0.03)]
+
+    m = FakeModel()
+    assert pick_language(m, None, [], True) is None  # no preference: Whisper decides
+    assert pick_language(m, None, ["hu"], True) == "hu"  # one language: always that one
+    assert pick_language(m, None, ["hu", "en"], True) == "en"
+    assert pick_language(m, None, ["hu", "de"], True) == "de"  # best among the allowed ones
+
+
+def test_hotkey_names():
+    from handy.hotkeys import evdev_key_name, normalize_combo
+
+    assert normalize_combo("vk65509") == frozenset({"caps_lock"})
+    assert normalize_combo("CapsLock") == frozenset({"caps_lock"})
+    assert evdev_key_name("KEY_CAPSLOCK") == "caps_lock"
+    assert evdev_key_name("KEY_LEFTCTRL") == "ctrl"
+    assert normalize_combo("Option+Space") == frozenset({"alt", "space"})
