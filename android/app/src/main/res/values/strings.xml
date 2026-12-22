@@ -1,0 +1,227 @@
+<resources>
+    <string name="app_name" translatable="false">Handy</string>
+
+    <string name="service_summary">Shows the dictation bubble and types what you say</string>
+    <string name="service_description">Handy uses this to notice when a text field is active, show its bubble next to it, and type your words into it.\n\nIt looks at a field only when it types into it, stays away from password fields, and has no internet access, so nothing it sees can leave this phone.</string>
+
+    <!-- Bubble -->
+    <string name="bubble_dictate">Dictate with Handy</string>
+    <string name="bubble_cancel">Cancel</string>
+    <string name="bubble_done">Finish and type</string>
+    <string name="bubble_time" translatable="false">%1$d:%2$02d</string>
+    <string name="bubble_transcribing">Transcribing…</string>
+    <string name="bubble_loading">Loading model…</string>
+    <string name="bubble_snooze">Hide for an hour</string>
+
+    <string name="notice_no_speech">No speech heard</string>
+    <string name="notice_copied">Copied, ready to paste</string>
+    <string name="notice_copied_other_app">You switched apps, so it\'s copied</string>
+    <string name="notice_copied_password">Password field, so it\'s copied</string>
+    <string name="notice_hold">Hold to talk</string>
+    <string name="notice_snoozed">Hidden for an hour</string>
+    <string name="notice_mic_permission">Tap to allow the microphone</string>
+    <string name="notice_mic_unavailable">Microphone is in use</string>
+    <string name="notice_mic_silent">Microphone is blocked</string>
+    <string name="notice_model_missing">Tap to pick a model</string>
+    <string name="notice_failed">Transcription failed</string>
+
+    <!-- Navigation -->
+    <string name="nav_general">General</string>
+    <string name="nav_history">History</string>
+    <string name="nav_models">Models</string>
+    <string name="nav_advanced">Advanced</string>
+    <string name="nav_about">About</string>
+    <string name="back">Back</string>
+    <string name="cancel">Cancel</string>
+    <string name="delete">Delete</string>
+
+    <!-- Setup -->
+    <string name="setup_title">Speak, and it\'s typed</string>
+    <string name="setup_body">Handy turns your voice into text in any app. Everything happens on this phone: the app has no internet access at all.</string>
+    <string name="setup_mic">Microphone</string>
+    <string name="setup_mic_body">To hear you, only while you dictate.</string>
+    <string name="setup_access">Accessibility</string>
+    <string name="setup_access_body">To show the bubble at text fields and type into them.</string>
+    <string name="setup_allow">Allow</string>
+    <string name="setup_turn_on">Turn on</string>
+    <string name="setup_on">On</string>
+    <string name="setup_start">Start using Handy</string>
+    <string name="setup_later">Set up later</string>
+    <string name="setup_restricted">Is Handy greyed out there? Android does that to apps installed from a file. Open App info, tap the ⋮ menu, choose “Allow restricted settings”, then try again.</string>
+    <string name="setup_app_info">Open App info</string>
+    <string name="access_explain_title">What Handy does with Accessibility</string>
+    <string name="access_explain_body">Android has one permission for typing into other apps, and it is a powerful one. Handy uses it to:\n\n• notice when a text field is active, to show the bubble\n• type your words at the cursor\n\nIt ignores password fields, keeps no record of what is on screen, and can\'t send anything anywhere because it has no internet access.\n\nOn the next screen, choose Handy and turn it on.</string>
+    <string name="access_explain_continue">Continue</string>
+
+    <!-- General -->
+    <string name="try_title">Try it</string>
+    <string name="try_hint">Tap here, then tap the bubble and say something</string>
+    <string name="try_hint_no_bubble">Tap the microphone and say something</string>
+    <string name="try_mic">Dictate</string>
+    <string name="group_bubble">Bubble</string>
+    <string name="bubble_mode">Show bubble</string>
+    <string name="bubble_mode_text_field">At text fields</string>
+    <string name="bubble_mode_keyboard">With keyboard</string>
+    <string name="bubble_mode_always">Always</string>
+    <string name="bubble_mode_never">Never</string>
+    <string name="activation">Bubble behavior</string>
+    <string name="activation_auto">Auto</string>
+    <string name="activation_hold">Hold</string>
+    <string name="activation_toggle">Tap</string>
+    <string name="activation_auto_body">Tap to start and stop, or hold while you speak</string>
+    <string name="activation_hold_body">Records while you hold the bubble</string>
+    <string name="activation_toggle_body">Tap to start, tap again to stop</string>
+    <string name="group_languages">Languages</string>
+    <string name="preferred_languages">Preferred languages</string>
+    <string name="preferred_any">Any language</string>
+    <string name="preferred_languages_body">Handy only listens for the languages you pick. With one, it never guesses.</string>
+    <string name="preferred_search">Search languages</string>
+    <string name="translate">Translate to English</string>
+    <string name="translate_body">Speak any language, get English text. Needs Whisper Small or bigger to work well.</string>
+    <string name="translate_unavailable">The selected model can\'t translate. Whisper Base and Small can.</string>
+    <string name="group_sound">Sound</string>
+    <string name="sound_theme">Chime</string>
+    <string name="sound_off">Off</string>
+    <string name="sound_marimba" translatable="false">Marimba</string>
+    <string name="sound_pop" translatable="false">Pop</string>
+    <string name="haptics">Vibrate</string>
+    <string name="haptics_body">When recording starts and stops</string>
+    <string name="pause_media">Pause media while recording</string>
+    <string name="pause_media_body">Music and videos stop while you speak</string>
+
+    <!-- History -->
+    <string name="history_empty">Nothing here yet. What you dictate shows up here, on this phone only.</string>
+    <string name="history_off">History is off. Turn it on in Advanced to keep your dictations.</string>
+    <string name="history_now">Just now</string>
+    <string name="history_clear">Clear all</string>
+    <string name="history_clear_ask">Delete your whole history, starred entries included? This can\'t be undone.</string>
+    <string name="history_copy">Copy</string>
+    <string name="history_save">Star</string>
+    <string name="history_unsave">Remove star</string>
+    <string name="history_play">Play recording</string>
+    <string name="history_stop">Stop</string>
+    <string name="history_retry">Transcribe again</string>
+    <string name="history_working">Transcribing…</string>
+
+    <!-- Models -->
+    <string name="models_yours">On this phone</string>
+    <string name="models_more">Get more</string>
+    <string name="models_more_body">Handy can\'t go online, so your browser downloads the file. Then import it here. Handy checks that it is the genuine model.</string>
+    <string name="models_import">Import a model file</string>
+    <string name="models_importing">Importing… %1$d%%</string>
+    <string name="models_get">Get</string>
+    <string name="models_builtin">Built in</string>
+    <string name="models_languages">%1$d languages</string>
+    <string name="models_custom">Your own file, not checked</string>
+    <string name="models_delete">Delete %1$s</string>
+    <string name="models_delete_ask">Delete %1$s? It frees %2$s.</string>
+    <string name="models_added_hint">%1$s is ready. You can delete the downloaded file now.</string>
+    <string name="models_not_model">That file isn\'t a speech model Handy can use</string>
+    <string name="models_no_space">Not enough free space</string>
+    <string name="models_unreadable">Couldn\'t read that file</string>
+    <string name="models_no_browser">No app can open this link</string>
+    <string name="models_not_your_language">Doesn\'t know %1$s</string>
+    <string name="models_benchmark">Compare models</string>
+
+    <!-- Benchmark -->
+    <string name="bench_title">Compare models</string>
+    <string name="bench_recording">Recording</string>
+    <string name="bench_sample">Sample (English)</string>
+    <string name="bench_yours">Your voice</string>
+    <string name="bench_record">Record</string>
+    <string name="bench_record_again">Record again</string>
+    <string name="bench_record_stop">Stop (%1$s)</string>
+    <string name="bench_recorded">%1$s recorded</string>
+    <string name="bench_record_hint">Say a few sentences the way you usually would.</string>
+    <string name="bench_reference">What you said (optional, to count mistakes)</string>
+    <string name="bench_models">Models</string>
+    <string name="bench_run">Run comparison</string>
+    <string name="bench_running">Testing %1$s…</string>
+    <string name="bench_results">Results</string>
+    <string name="bench_gpu">GPU</string>
+    <string name="bench_cpu">Processor</string>
+    <string name="bench_time">%1$s s</string>
+    <string name="bench_time_label">to type</string>
+    <string name="bench_speed">%1$s×</string>
+    <string name="bench_speed_label">real time</string>
+    <string name="bench_load_label">to load</string>
+    <string name="bench_memory">%1$d MB</string>
+    <string name="bench_memory_label">memory</string>
+    <string name="bench_mistakes">%1$d%%</string>
+    <string name="bench_mistakes_label">wrong words</string>
+    <string name="bench_failed">Couldn\'t run on this phone</string>
+    <string name="bench_nothing">(heard nothing)</string>
+    <string name="bench_use">Use this model</string>
+    <string name="bench_in_use">In use</string>
+
+    <!-- Advanced -->
+    <string name="group_output">Output</string>
+    <string name="insert_method">How text is typed</string>
+    <string name="insert_auto">Auto</string>
+    <string name="insert_paste">Paste</string>
+    <string name="insert_none">Copy only</string>
+    <string name="insert_body">Auto types like a keyboard. Try another one if an app misbehaves.</string>
+    <string name="copy_too">Also copy to clipboard</string>
+    <string name="copy_too_body">Otherwise the clipboard is left alone when typing works</string>
+    <string name="smart_spacing">Smart spacing</string>
+    <string name="smart_spacing_body">Adds a space between your words and the text around them</string>
+    <string name="trailing_space">Append trailing space</string>
+    <string name="trailing_space_body">Adds a space after the text</string>
+    <string name="auto_submit">Auto submit</string>
+    <string name="auto_submit_body">Presses Enter or Send after typing</string>
+    <string name="group_transcription">Transcription</string>
+    <string name="custom_words">Custom words</string>
+    <string name="custom_words_body">Names and terms Handy often gets wrong</string>
+    <string name="custom_words_add">Add a word</string>
+    <string name="custom_words_remove">Remove %1$s</string>
+    <string name="filler_words">Remove filler words</string>
+    <string name="filler_words_body">Leaves out “uh”, “um” and the like</string>
+    <string name="vad">Skip silence</string>
+    <string name="vad_body">Detects speech first. Faster, and avoids made-up text.</string>
+    <string name="gpu">Use the graphics chip (GPU)</string>
+    <string name="gpu_body">Usually faster and easier on the battery. If it fails, Handy uses the processor.</string>
+    <string name="gpu_missing">Handy can\'t use this phone\'s graphics chip, so the processor does the work.</string>
+    <string name="gpu_slow">The processor is faster with the selected model, so Handy uses that.</string>
+    <string name="gpu_failed">Didn\'t work properly on this phone, so Handy uses the processor. Turn on to try again.</string>
+    <string name="gpu_later">Handy will try it again after the phone restarts.</string>
+    <string name="unload">Free memory after</string>
+    <string name="unload_now">Each use</string>
+    <string name="unload_2">2 minutes</string>
+    <string name="unload_5">5 minutes</string>
+    <string name="unload_15">15 minutes</string>
+    <string name="unload_never">Never</string>
+    <string name="group_history">History</string>
+    <string name="retention">Keep history</string>
+    <string name="retention_off">Off</string>
+    <string name="retention_limit">Last %1$d</string>
+    <string name="retention_3d">3 days</string>
+    <string name="retention_2w">2 weeks</string>
+    <string name="retention_3m">3 months</string>
+    <string name="retention_forever">Forever</string>
+    <string name="retention_body">Starred entries always stay</string>
+    <string name="keep_audio">Keep recordings</string>
+    <string name="keep_audio_body">To listen again or transcribe with another model. Off: audio is never saved.</string>
+    <string name="group_app">App</string>
+    <string name="theme">Theme</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+
+    <!-- About -->
+    <string name="about_private">Private by design</string>
+    <string name="about_no_internet">No internet access</string>
+    <string name="about_no_internet_body">Android blocks this app from every network, because it never asks for access.</string>
+    <string name="about_has_internet">This build can access the internet</string>
+    <string name="about_has_internet_body">It isn\'t the original Handy for Android. Don\'t trust it with your voice.</string>
+    <string name="about_audio">Audio stays in memory</string>
+    <string name="about_audio_body">Gone once it is text, unless you choose to keep recordings.</string>
+    <string name="about_backup">Not in backups</string>
+    <string name="about_backup_body">History and settings are left out of cloud backups and phone transfers.</string>
+    <string name="about_passwords">Stays out of passwords</string>
+    <string name="about_passwords_body">The bubble hides at password fields and never types into them.</string>
+    <string name="about_version">Version</string>
+    <string name="about_engine">Speech engine</string>
+    <string name="about_source">Based on Handy by CJ Pais</string>
+    <string name="about_licenses">Licenses</string>
+    <string name="about_licenses_body">Handy, transcribe.cpp, ggml, Silero VAD: MIT. Whisper models and VoxLingua107 language detection: Apache 2.0. Parakeet models: NVIDIA, CC BY 4.0. Sample recording: John F. Kennedy, 1961, public domain.</string>
+</resources>

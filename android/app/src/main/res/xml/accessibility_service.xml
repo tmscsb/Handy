@@ -1,0 +1,15 @@
+<!--
+  The smallest set that works: focus and window changes to know when a text field is active and
+  where the keyboard is, and window content to paste into fields that don't accept typing. No key
+  events, gestures or screenshots.
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeViewFocused|typeWindowStateChanged|typeWindowsChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagInputMethodEditor"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/service_description"
+    android:isAccessibilityTool="false"
+    android:notificationTimeout="100"
+    android:settingsActivity="app.handy.MainActivity"
+    android:summary="@string/service_summary" />
