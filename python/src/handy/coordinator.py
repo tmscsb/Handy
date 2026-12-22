@@ -1,244 +1,236 @@
-"""Record → transcribe → paste pipeline.
+"""One dictation from start to finish: record, transcribe, deliver.
 
-Port of actions.rs + transcription_coordinator.rs. UI-agnostic: the app
-subscribes through the `Events` callbacks (called from worker threads).
+Port of actions.rs + transcription_coordinator.rs. It decides what happens and in which order;
+the hardware is passed in, so tests can replace it. UI-agnostic: the app subscribes through the
+`Events` callbacks (called from worker threads).
 """
 
 from __future__ import annotations
 
 import logging
-import shutil
-import subprocess
-import sys
 import threading
 import time
-from dataclasses import dataclass, field
-from typing import Callable
+from dataclasses import dataclass
+from typing import Callable, Protocol
 
-from . import audio, paste
+import numpy as np
+
 from .history import HistoryManager
-from .settings import SettingsStore
-from .transcription import ModelNotReady, TranscriptionManager
+from .settings import AppSettings, SettingsStore
+from .transcription import ModelNotReady, TranscriptionResult
 
 log = logging.getLogger(__name__)
 
 IDLE, RECORDING, TRANSCRIBING = "idle", "recording", "transcribing"
 
 
+class Recorder(Protocol):
+    def start(self, device: str | None) -> None: ...
+    def stop(self) -> np.ndarray: ...
+    def keep_open(self, keep: bool, device: str | None) -> None: ...
+    def close(self) -> None: ...
+
+
+class Feedback(Protocol):
+    def starting(self, s: AppSettings) -> None: ...  # the microphone opens once this returns
+    def started(self, s: AppSettings) -> None: ...
+    def stopped(self, s: AppSettings) -> None: ...
+    def cancelled(self) -> None: ...
+
+
+class Transcriber(Protocol):
+    def load(self, model_id: str, device_pref: str) -> None: ...
+    def transcribe(self, audio: np.ndarray, settings: AppSettings) -> TranscriptionResult: ...
+
+
 @dataclass
 class Events:
     state: Callable[[str], None] = lambda s: None
-    level: Callable[[float], None] = lambda v: None
     result: Callable[[str], None] = lambda t: None
     notice: Callable[[str, str], None] = lambda level, msg: None  # level: error | warning
     history_changed: Callable[[], None] = lambda: None
 
 
-def _set_output_mute(mute: bool) -> bool | None:
-    """Mute system output while recording; returns the previous state if known."""
-    try:
-        if sys.platform.startswith("linux") and shutil.which("wpctl"):
-            prev = "MUTED" in subprocess.run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"],
-                                             capture_output=True, text=True).stdout
-            subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1" if mute else "0"])
-            return prev
-        if sys.platform.startswith("linux") and shutil.which("pactl"):
-            subprocess.run(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "1" if mute else "0"])
-            return False
-        if sys.platform.startswith("win"):
-            from comtypes import CLSCTX_ALL
-            from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
-
-            dev = AudioUtilities.GetSpeakers()
-            vol = dev.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None).QueryInterface(IAudioEndpointVolume)
-            prev = bool(vol.GetMute())
-            vol.SetMute(1 if mute else 0, None)
-            return prev
-        if sys.platform == "darwin":
-            prev = subprocess.run(["osascript", "-e", "output muted of (get volume settings)"],
-                                  capture_output=True, text=True).stdout.strip() == "true"
-            subprocess.run(["osascript", "-e", f"set volume output muted {'true' if mute else 'false'}"])
-            return prev
-    except Exception:
-        log.debug("mute failed", exc_info=True)
-    return None
-
-
-@dataclass
+@dataclass(eq=False)
 class _Session:
-    binding_id: str
-    started: float = field(default_factory=time.monotonic)
-    locked: bool = False  # hold-or-toggle: a short tap locks recording on
-    prev_mute: bool | None = None
+    """One dictation. It keeps the settings it started with."""
+    settings: AppSettings
+    binding_id: str | None = None  # the shortcut that started it, if one did
+    pressed_at: float | None = None  # None once a tap has locked recording on
+    mic_open: bool = False
 
 
 class Coordinator:
-    def __init__(self, store: SettingsStore, transcriber: TranscriptionManager, history: HistoryManager,
+    def __init__(self, store: SettingsStore, transcriber: Transcriber, history: HistoryManager, *,
+                 recorder: Recorder, feedback: Feedback, deliver: Callable[[str, AppSettings], None],
                  events: Events | None = None):
-        self.store = store
-        self.transcriber = transcriber
-        self.history = history
-        self.events = events or Events()
-        self.recorder = audio.Recorder(level_callback=lambda v: self.events.level(v))
+        self._store = store
+        self._transcriber = transcriber
+        self._history = history
+        self._recorder = recorder
+        self._feedback = feedback
+        self._deliver = deliver
+        self._events = events or Events()
         self._lock = threading.Lock()
         self._state = IDLE
-        self._session: _Session | None = None
-        self._generation = 0  # bumps on cancel so stale workers drop their output
+        self._session: _Session | None = None  # a worker whose session isn't this one drops its output
 
     @property
     def state(self) -> str:
         return self._state
 
-    def _set_state(self, s: str) -> None:
-        self._state = s
-        self.events.state(s)
-
-    # ---- shortcut entry point ---------------------------------------------
-    def on_shortcut(self, binding_id: str, pressed: bool) -> None:
+    def on_shortcut(self, binding_id: str, pressed: bool, at: float) -> None:
+        """`at`: when the key moved (time.monotonic). Handling can lag behind, so a hold isn't timed here."""
         if binding_id == "cancel":
             if pressed:
                 self.cancel()
             return
-        mode = self.store.get().shortcut_activation
+        with self._lock:
+            sess = self._session if self._state == RECORDING else None
+        s = sess.settings if sess else self._store.get()
+        mine = sess is not None and sess.binding_id == binding_id
+        if s.shortcut_activation == "push_to_talk":
+            if pressed and not sess:
+                self._start(binding_id, at)
+            elif not pressed and mine:
+                self._stop()
+        elif s.shortcut_activation == "toggle":
+            if pressed:
+                self.toggle()
+        elif pressed:  # hold_or_toggle
+            if sess:
+                self._stop()
+            else:
+                self._start(binding_id, at)
+        elif mine and sess.pressed_at is not None:
+            if at - sess.pressed_at >= s.hold_threshold_ms / 1000:
+                self._stop()  # held: push-to-talk
+            else:
+                sess.pressed_at = None  # tapped: stays on until next press
+
+    def toggle(self) -> None:
+        if self._state == RECORDING:
+            self._stop()
+        elif self._state == IDLE:
+            self._start()
+
+    def cancel(self) -> None:
         with self._lock:
             sess = self._session
-            recording = self._state == RECORDING and sess is not None
-        if mode == "push_to_talk":
-            if pressed and not recording:
-                self.start(binding_id)
-            elif not pressed and recording and sess.binding_id == binding_id:
-                self.stop()
-        elif mode == "toggle":
-            if pressed:
-                self.toggle(binding_id)
-        else:  # hold_or_toggle
-            threshold = self.store.get().hold_threshold_ms / 1000
-            if pressed:
-                if recording:
-                    self.stop()
-                else:
-                    self.start(binding_id)
-            elif recording and sess.binding_id == binding_id and not sess.locked:
-                if time.monotonic() - sess.started >= threshold:
-                    self.stop()  # held: push-to-talk
-                else:
-                    sess.locked = True  # tapped: stays on until next press
+            if sess is None:
+                return
+            self._session, self._state = None, IDLE
+            mic_open, sess.mic_open = sess.mic_open, False
+        if mic_open:
+            self._recorder.stop()
+            self._feedback.cancelled()
+        log.info("Cancelled")
+        self._events.state(IDLE)
 
-    def toggle(self, binding_id: str = "transcribe") -> None:
-        if self._state == RECORDING:
-            self.stop()
-        elif self._state == IDLE:
-            self.start(binding_id)
+    def apply_settings(self, s: AppSettings) -> None:
+        """Call at startup and whenever settings change. A running dictation keeps its own."""
+        try:
+            self._recorder.keep_open(s.always_on_microphone, s.selected_microphone)
+        except Exception:
+            log.exception("Could not open the microphone ahead of time")
+
+    def close(self) -> None:
+        self.cancel()
+        self._recorder.close()
 
     # ---- recording ---------------------------------------------------------
-    def start(self, binding_id: str = "transcribe") -> None:
-        s = self.store.get()
+    def _start(self, binding_id: str | None = None, at: float | None = None) -> None:
+        s = self._store.get()
+        sess = _Session(s, binding_id, at)
         with self._lock:
             if self._state != IDLE:
                 return
-            self._session = _Session(binding_id)
-            self._state = RECORDING
-        if s.audio_feedback:
-            # Let the chime finish before opening the mic: Bluetooth headsets switch to their
-            # call profile when a mic opens, which cuts off a sound that is still playing.
-            # It also keeps the chime out of the recording.
-            audio.play_feedback("start", s.sound_theme, s.audio_feedback_volume, s.selected_output_device,
-                                wait=True)
+            self._session, self._state = sess, RECORDING
+        self._feedback.starting(s)
+        if self._session is not sess:  # cancelled during the chime
+            return
         try:
-            self.recorder.start(s.selected_microphone)
+            self._recorder.start(s.selected_microphone)
         except Exception as e:
             log.exception("Could not start recording")
-            with self._lock:
-                self._session, self._state = None, IDLE
-            self.events.notice("error", f"Microphone unavailable: {e}")
-            self._set_state(IDLE)
+            if self._finish(sess):
+                self._events.notice("error", f"Microphone unavailable: {e}")
+                self._events.state(IDLE)
             return
-        if s.mute_while_recording:
-            self._session.prev_mute = _set_output_mute(True)
-        self._set_state(RECORDING)
+        with self._lock:
+            sess.mic_open = self._session is sess
+        if not sess.mic_open:  # cancelled while the microphone was opening
+            self._recorder.stop()
+            return
+        self._feedback.started(s)
+        if not sess.mic_open:  # cancelled meanwhile: don't leave the output muted
+            self._feedback.cancelled()
+            return
+        self._events.state(RECORDING)
         # Warm the model while the user speaks.
         if s.selected_model:
-            threading.Thread(target=self._preload, args=(s.selected_model, s.transcribe_device), daemon=True).start()
+            threading.Thread(target=self._preload, args=(s,), daemon=True).start()
 
-    def _preload(self, model_id: str, device: str) -> None:
+    def _preload(self, s: AppSettings) -> None:
         try:
-            self.transcriber.load(model_id, device)
+            self._transcriber.load(s.selected_model, s.transcribe_device)
         except Exception:
             log.debug("preload failed", exc_info=True)
 
-    def stop(self) -> None:
-        s = self.store.get()
+    def _stop(self) -> None:
         with self._lock:
-            if self._state != RECORDING or self._session is None:
-                return
             sess = self._session
-            self._state = TRANSCRIBING
-            gen = self._generation
-        samples = self.recorder.stop(keep_open=s.always_on_microphone)
-        if sess.prev_mute is not None or s.mute_while_recording:
-            _set_output_mute(bool(sess.prev_mute))
-        if s.audio_feedback:
-            audio.play_feedback("stop", s.sound_theme, s.audio_feedback_volume, s.selected_output_device)
-        self._set_state(TRANSCRIBING)
-        threading.Thread(target=self._process, args=(samples, sess, gen), daemon=True).start()
+            if self._state != RECORDING or sess is None:
+                return
+            nothing_recorded = not sess.mic_open
+            if not nothing_recorded:
+                self._state = TRANSCRIBING
+                sess.mic_open = False
+        if nothing_recorded:  # still in the start chime
+            return self.cancel()
+        samples = self._recorder.stop()
+        self._feedback.stopped(sess.settings)
+        self._events.state(TRANSCRIBING)
+        threading.Thread(target=self._process, args=(samples, sess), daemon=True).start()
 
-    def cancel(self) -> None:
-        s = self.store.get()
+    def _finish(self, sess: _Session) -> bool:
+        """Back to idle, unless this session was cancelled and another may be running."""
         with self._lock:
-            if self._state == IDLE:
-                return
-            was_recording = self._state == RECORDING
-            sess = self._session
-            self._generation += 1
-            self._session = None
-            self._state = IDLE
-        if was_recording:
-            self.recorder.cancel(keep_open=s.always_on_microphone)
-            if sess and (sess.prev_mute is not None or s.mute_while_recording):
-                _set_output_mute(bool(sess.prev_mute))
-        log.info("Cancelled")
-        self._set_state(IDLE)
+            if self._session is not sess:
+                return False
+            self._session, self._state = None, IDLE
+            return True
 
     # ---- processing --------------------------------------------------------
-    def _process(self, samples, sess: _Session, gen: int) -> None:
-        s = self.store.get()
+    def _process(self, samples: np.ndarray, sess: _Session) -> None:
+        s = sess.settings
         try:
-            result = self.transcriber.transcribe(samples, s)
-            if gen != self._generation:
+            result = self._transcriber.transcribe(samples, s)
+            if self._session is not sess:
                 return
             text = result.text
             if text:
                 time.sleep(0.05)
                 try:
-                    paste.paste(text, s)
+                    self._deliver(text, s)
                 except Exception as e:
                     log.exception("Paste failed")
-                    self.events.notice("error", f"Could not paste: {e}")
-                self.events.result(text)
+                    self._events.notice("error", f"Could not paste: {e}")
+                self._events.result(text)
             else:
-                self.events.notice("warning", "No speech detected")
+                self._events.notice("warning", "No speech detected")
             if samples.size:
-                self.history.add(samples, text, language=result.language)
-                self.history.cleanup(s.recording_retention_period, s.history_limit)
-                self.events.history_changed()
-        except ModelNotReady as e:
-            self.events.notice("error", f"{e}. Download a model in Settings → Models.")
+                self._history.add(samples, text, language=result.language)
+                self._history.cleanup(s.recording_retention_period, s.history_limit)
+                self._events.history_changed()
         except Exception as e:
-            log.exception("Transcription failed")
-            self.events.notice("error", f"Transcription failed: {e}")
+            if self._session is not sess:
+                log.debug("Cancelled transcription failed", exc_info=True)
+            elif isinstance(e, ModelNotReady):
+                self._events.notice("error", f"{e}. Download a model in Settings → Models.")
+            else:
+                log.exception("Transcription failed")
+                self._events.notice("error", f"Transcription failed: {e}")
         finally:
-            with self._lock:
-                if gen == self._generation:
-                    self._session = None
-                    self._state = IDLE
-                    done = True
-                else:
-                    done = False
-            if done:
-                self._set_state(IDLE)
-
-    def transcribe_file(self, path: str) -> str:
-        """Transcribe an audio file (no paste). Used by the CLI and the UI's file drop."""
-        s = self.store.get()
-        samples = audio.load_audio_file(path)
-        return self.transcriber.transcribe(samples, s).text
+            if self._finish(sess):
+                self._events.state(IDLE)

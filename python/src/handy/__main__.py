@@ -64,21 +64,18 @@ def _headless(args) -> int:
             store.update(selected_model=args.model)
         return 0
 
-    from .history import HistoryManager
-    from .coordinator import Coordinator
+    from .audio import load_audio_file
     from .transcription import TranscriptionManager
 
-    s = store.get()
     overrides = {}
     if args.model:
         overrides["selected_model"] = args.model
     if args.language:
         overrides["preferred_languages"] = [c for c in args.language if c != "auto"]
-    if overrides:
-        store.get = (lambda base=dataclasses.replace(s, **overrides): dataclasses.replace(base))  # type: ignore[method-assign]
-    coord = Coordinator(store, TranscriptionManager(), HistoryManager())
+    settings = dataclasses.replace(store.get(), **overrides)
+    transcriber = TranscriptionManager()
     for f in args.files:
-        print(coord.transcribe_file(f))
+        print(transcriber.transcribe(load_audio_file(f), settings).text)
     return 0
 
 

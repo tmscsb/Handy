@@ -9,18 +9,19 @@ import logging
 import os
 import signal
 import sys
+import time
 
 from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtGui import QAction, QGuiApplication, QIcon, QPalette
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
-from .. import audio
+from .. import audio, paste
 from ..coordinator import Coordinator, Events
+from ..feedback import SystemFeedback
 from ..history import HistoryManager
 from ..hotkeys import HotkeyManager
 from ..models import ModelDownloader
-from ..paste import Clipboard
 from ..settings import AppSettings, SettingsStore
 from ..transcription import TranscriptionManager
 from .overlay import RecordingOverlay
@@ -104,7 +105,7 @@ class _Bridge(QObject):
     notice = Signal(str, str)
     result = Signal(str)
     history_changed = Signal()
-    shortcut = Signal(str, bool)
+    shortcut = Signal(str, bool, float)
 
 
 class HandyApp:
@@ -118,15 +119,16 @@ class HandyApp:
         self.history = HistoryManager()
         self.downloader = ModelDownloader()
         self.bridge = _Bridge()
-        self.coordinator = Coordinator(self.store, self.transcriber, self.history, Events(
-            state=self.bridge.state.emit, level=self.bridge.level.emit, notice=self.bridge.notice.emit,
-            result=self.bridge.result.emit, history_changed=self.bridge.history_changed.emit,
-        ))
+        self.coordinator = Coordinator(
+            self.store, self.transcriber, self.history,
+            recorder=audio.Recorder(self.bridge.level.emit), feedback=SystemFeedback(), deliver=paste.paste,
+            events=Events(state=self.bridge.state.emit, notice=self.bridge.notice.emit,
+                          result=self.bridge.result.emit, history_changed=self.bridge.history_changed.emit))
         self.last_text = ""
 
         self._on_main = _MainThreadInvoker()
-        Clipboard.qt_get = lambda: self._on_main(lambda: QGuiApplication.clipboard().text())
-        Clipboard.qt_set = lambda t: self._on_main(lambda: QGuiApplication.clipboard().setText(t))
+        paste.Clipboard.qt_get = lambda: self._on_main(lambda: QGuiApplication.clipboard().text())
+        paste.Clipboard.qt_set = lambda t: self._on_main(lambda: QGuiApplication.clipboard().setText(t))
 
         self.overlay = RecordingOverlay()
         self.overlay.set_position(s.overlay_position)
@@ -139,7 +141,8 @@ class HandyApp:
         self.bridge.history_changed.connect(self._on_history_changed)
         self.bridge.shortcut.connect(self.coordinator.on_shortcut)
 
-        self.hotkeys = HotkeyManager(lambda bid, pressed: self.bridge.shortcut.emit(bid, pressed))
+        self.hotkeys = HotkeyManager(
+            lambda bid, pressed: self.bridge.shortcut.emit(bid, pressed, time.monotonic()))
         self._apply_bindings(s)
         if not self.hotkeys.start():
             log.warning("Global shortcuts unavailable; use `handy --toggle-transcription`")
@@ -157,8 +160,7 @@ class HandyApp:
         self.server.listen(SERVER_NAME)
 
         self.store.on_change(self._on_settings_changed)
-        if s.always_on_microphone:
-            QTimer.singleShot(0, lambda: self._safe(lambda: self.coordinator.recorder.open(s.selected_microphone)))
+        QTimer.singleShot(0, lambda: self.coordinator.apply_settings(self.store.get()))
 
         from .settings_window import SettingsWindow
         self.window = SettingsWindow(self)
@@ -187,7 +189,7 @@ class HandyApp:
         self._status_action = QAction("Ready", menu, enabled=False)
         menu.addAction(self._status_action)
         menu.addSeparator()
-        menu.addAction("Start/stop recording", lambda: self.coordinator.toggle("transcribe"))
+        menu.addAction("Start/stop recording", self.coordinator.toggle)
         self._cancel_action = menu.addAction("Cancel", self.coordinator.cancel)
         self._cancel_action.setEnabled(False)
         menu.addAction("Copy last transcript", self._copy_last)
@@ -228,8 +230,7 @@ class HandyApp:
         self.transcriber.set_unload_timeout(s.model_unload_timeout)
         self.overlay.set_position(s.overlay_position)
         self._configure_logging(s)
-        if not s.always_on_microphone and not self.coordinator.recorder.is_recording:
-            self.coordinator.recorder.close()
+        self.coordinator.apply_settings(s)
 
     def _on_ipc(self) -> None:
         conn = self.server.nextPendingConnection()
@@ -242,20 +243,13 @@ class HandyApp:
     def handle_command(self, cmd: str) -> None:
         log.info("Remote command %s", cmd)
         if cmd == "--toggle-transcription":
-            self.coordinator.toggle("transcribe")
+            self.coordinator.toggle()
         elif cmd == "--cancel":
             self.coordinator.cancel()
         else:
             self.show_window()
 
     # ---- actions -------------------------------------------------------------
-    @staticmethod
-    def _safe(fn) -> None:
-        try:
-            fn()
-        except Exception:
-            log.exception("action failed")
-
     def _copy_last(self) -> None:
         text = self.last_text or (e.display_text if (e := self.history.latest()) else "")
         if text:
@@ -267,9 +261,8 @@ class HandyApp:
         self.window.activateWindow()
 
     def quit(self) -> None:
-        self.coordinator.cancel()
         self.hotkeys.stop()
-        self.coordinator.recorder.close()
+        self.coordinator.close()
         self.server.close()
         self.qapp.quit()
 
@@ -298,7 +291,7 @@ def run_gui(args) -> int:
     # Let Ctrl+C and SIGUSR2 (Handy's toggle signal) reach Python.
     signal.signal(signal.SIGINT, lambda *_: app.quit())
     if hasattr(signal, "SIGUSR2"):
-        signal.signal(signal.SIGUSR2, lambda *_: app.coordinator.toggle("transcribe"))
+        signal.signal(signal.SIGUSR2, lambda *_: app.coordinator.toggle())
     pump = QTimer(interval=200, timeout=lambda: None)
     pump.start()
     return qapp.exec()

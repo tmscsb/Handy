@@ -1,4 +1,4 @@
-"""Microphone capture and feedback sounds. Port of managers/audio.rs + audio_feedback.rs.
+"""Microphone capture and audio files. Port of managers/audio.rs.
 
 Captures at the device's native rate, downmixes to mono and resamples to 16 kHz,
 the rate every Whisper model expects.
@@ -58,9 +58,8 @@ def resample(audio: np.ndarray, src_rate: int, dst_rate: int = WHISPER_SAMPLE_RA
 class Recorder:
     """Records from a microphone into memory.
 
-    With `always_on=True` the stream stays open between recordings (lower start
-    latency, like Handy's always-on microphone setting); otherwise it is opened
-    on start and closed on stop.
+    The microphone is only open while recording, unless `keep_open` says otherwise (lower start
+    latency, like Handy's always-on microphone setting).
     """
 
     def __init__(self, level_callback: Callable[[float], None] | None = None):
@@ -68,9 +67,44 @@ class Recorder:
         self._stream: sd.InputStream | None = None
         self._chunks: list[np.ndarray] = []
         self._recording = False
+        self._keep_open = False
         self._rate = WHISPER_SAMPLE_RATE
         self._device: str | None = None
         self._level_callback = level_callback
+
+    def start(self, device: str | None) -> None:
+        with self._lock:
+            self._open(device)
+            self._chunks = []
+            self._recording = True
+
+    def stop(self) -> np.ndarray:
+        """Everything recorded since `start`, at 16 kHz."""
+        with self._lock:
+            self._recording = False
+            chunks, self._chunks = self._chunks, []
+            rate = self._rate
+            if not self._keep_open:
+                self._close()
+        if not chunks:
+            return np.zeros(0, dtype=np.float32)
+        return resample(np.concatenate(chunks), rate)
+
+    def keep_open(self, keep: bool, device: str | None) -> None:
+        """Whether the microphone stays open between recordings. A running recording isn't disturbed."""
+        with self._lock:
+            self._keep_open = keep
+            if self._recording:
+                return
+            if keep:
+                self._open(device)
+            else:
+                self._close()
+
+    def close(self) -> None:
+        with self._lock:
+            self._recording = False
+            self._close()
 
     def _callback(self, indata, frames, time_info, status):  # audio thread
         if status:
@@ -81,23 +115,22 @@ class Recorder:
             if self._level_callback:
                 self._level_callback(float(np.sqrt(np.mean(mono**2))) if mono.size else 0.0)
 
-    def open(self, device: str | None) -> None:
-        with self._lock:
-            if self._stream is not None and device == self._device:
-                return
-            self._close_locked()
-            idx = _device_index(device, "input")
-            info = sd.query_devices(idx, "input")
-            self._rate = int(info["default_samplerate"])
-            channels = max(1, min(2, int(info["max_input_channels"])))
-            self._stream = sd.InputStream(
-                device=idx, samplerate=self._rate, channels=channels, dtype="float32", callback=self._callback
-            )
-            self._stream.start()
-            self._device = device
-            log.info("Opened microphone %r at %d Hz", info["name"], self._rate)
+    def _open(self, device: str | None) -> None:
+        if self._stream is not None and device == self._device:
+            return
+        self._close()
+        idx = _device_index(device, "input")
+        info = sd.query_devices(idx, "input")
+        self._rate = int(info["default_samplerate"])
+        channels = max(1, min(2, int(info["max_input_channels"])))
+        stream = sd.InputStream(
+            device=idx, samplerate=self._rate, channels=channels, dtype="float32", callback=self._callback
+        )
+        stream.start()
+        self._stream, self._device = stream, device
+        log.info("Opened microphone %r at %d Hz", info["name"], self._rate)
 
-    def _close_locked(self) -> None:
+    def _close(self) -> None:
         if self._stream is not None:
             try:
                 self._stream.stop()
@@ -106,54 +139,9 @@ class Recorder:
                 log.exception("Error closing stream")
             self._stream = None
 
-    def close(self) -> None:
-        with self._lock:
-            self._close_locked()
-
-    @property
-    def is_recording(self) -> bool:
-        return self._recording
-
-    def start(self, device: str | None) -> None:
-        self.open(device)
-        self._chunks = []
-        self._recording = True
-
-    def stop(self, keep_open: bool = False) -> np.ndarray:
-        self._recording = False
-        chunks, self._chunks = self._chunks, []
-        if not keep_open:
-            self.close()
-        if not chunks:
-            return np.zeros(0, dtype=np.float32)
-        return resample(np.concatenate(chunks), self._rate)
-
-    def cancel(self, keep_open: bool = False) -> None:
-        self.stop(keep_open)
-
-
-# ---------------------------------------------------------------- feedback sounds
-
 
 def _resource(name: str) -> Path:
     return Path(str(resources.files("handy") / "resources" / name))
-
-
-def play_feedback(kind: str, theme: str = "marimba", volume: float = 1.0, device: str | None = None,
-                  wait: bool = False) -> None:
-    """kind: 'start' | 'stop'. With wait=True, returns once the sound has finished."""
-
-    def run():
-        try:
-            data, rate = sf.read(_resource(f"{theme}_{kind}.wav"), dtype="float32")
-            sd.play(data * float(volume), rate, device=_device_index(device, "output"), blocking=wait)
-        except Exception:
-            log.exception("Could not play feedback sound")
-
-    if wait:
-        run()
-    else:
-        threading.Thread(target=run, daemon=True).start()
 
 
 def save_wav(path: Path, audio: np.ndarray, rate: int = WHISPER_SAMPLE_RATE) -> None:
